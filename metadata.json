@@ -1,0 +1,6 @@
+{
+  "name": "Breakroom Arcade Concepts",
+  "description": "Visual concept gallery showcasing five break-time browser game prototypes with semi-realistic tactile graphics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

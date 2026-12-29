@@ -19,6 +19,8 @@ export function MultiplayerLobby({
 }: MultiplayerLobbyProps) {
   const [copiedMode, setCopiedMode] = useState<'none' | 'code' | 'link'>('none');
   const isHost = room.hostId === selfId;
+  const isInbox = room.gameType === 'inbox';
+  const isStack = room.gameType === 'stack';
   const isPrivateDevPreview =
     typeof window !== 'undefined' && window.location.hostname.includes('ais-dev-');
 
@@ -55,7 +57,7 @@ export function MultiplayerLobby({
   };
 
   const copyInviteLink = async () => {
-    const shareUrl = `${window.location.origin}/?room=${room.code}`;
+    const shareUrl = `${window.location.origin}/?game=${room.gameType}&room=${room.code}`;
     if (await writeClipboard(shareUrl)) {
       setCopiedMode('link');
       window.setTimeout(() => setCopiedMode('none'), 1800);
@@ -69,9 +71,17 @@ export function MultiplayerLobby({
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
               <Users className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-              <span>Multiplayer Room</span>
+              <span>
+                {isStack
+                  ? 'Stack Rush Room'
+                  : isInbox
+                  ? 'Inbox Zero Blitz Room'
+                  : 'Deadline Drift Room'}
+              </span>
               <span aria-hidden="true">·</span>
-              <span className="tabular-nums">{room.players.length}/6 pilots</span>
+              <span className="tabular-nums">
+                {room.players.length}/6 {isInbox || isStack ? 'players' : 'pilots'}
+              </span>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-2.5">
               <h2 className="font-display text-3xl font-bold tracking-[0.14em] text-white tabular-nums">
@@ -145,13 +155,23 @@ export function MultiplayerLobby({
                   : 'text-slate-300 hover:bg-white/6'
               }`}
             >
-              <div className="text-xs font-bold">Last Plane Flying</div>
+              <div className="text-xs font-bold">
+                {isStack
+                  ? 'Classic Tower'
+                  : isInbox
+                  ? '3-Strike Survival'
+                  : 'Last Plane Flying'}
+              </div>
               <div
                 className={`mt-0.5 text-[11px] ${
                   room.mode === 'survival' ? 'text-slate-900/80' : 'text-slate-400'
                 }`}
               >
-                One crash eliminates
+                {isStack
+                  ? '3 slipped pieces eliminates'
+                  : isInbox
+                  ? '3 misses or overflows eliminates'
+                  : 'One crash eliminates'}
               </div>
             </button>
 
@@ -165,13 +185,19 @@ export function MultiplayerLobby({
                   : 'text-slate-300 hover:bg-white/6'
               }`}
             >
-              <div className="text-xs font-bold">60s Score Blitz</div>
+              <div className="text-xs font-bold">
+                {isStack ? '60s Tower Blitz' : '60s Score Blitz'}
+              </div>
               <div
                 className={`mt-0.5 text-[11px] ${
                   room.mode === 'blitz' ? 'text-slate-900/80' : 'text-slate-400'
                 }`}
               >
-                Instant respawn, top score wins
+                {isStack
+                  ? 'Highest score before buzzer'
+                  : isInbox
+                  ? 'Clear fast, top score wins'
+                  : 'Instant respawn, top score wins'}
               </div>
             </button>
           </div>
@@ -179,7 +205,7 @@ export function MultiplayerLobby({
 
         <div className="mt-6">
           <div className="mb-2.5 text-xs font-medium text-slate-400">
-            Connected Pilots
+            {isInbox || isStack ? 'Connected Players' : 'Connected Pilots'}
           </div>
           <ul className="divide-y divide-white/8 rounded-xl border border-white/10 bg-slate-950/40">
             {room.players.map((player) => (
@@ -207,7 +233,11 @@ export function MultiplayerLobby({
 
         <div className="mt-6 flex items-center justify-between gap-4">
           <p className="text-xs leading-relaxed text-slate-400">
-            Everyone flies the exact same seeded skyline with live ghost planes.
+            {isStack
+              ? 'Same seeded mugs, coasters & journals. Every 3 Perfects sends a wind gust at the leader.'
+              : isInbox
+              ? 'Same seeded conveyor belt for everyone. Every 8-streak sends 2 spam cards to the leader.'
+              : 'Everyone flies the exact same seeded skyline with live ghost planes.'}
           </p>
 
           {isHost ? (
@@ -217,7 +247,7 @@ export function MultiplayerLobby({
               className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-xl bg-amber-400 px-5 text-sm font-bold text-slate-950 transition-colors hover:bg-amber-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 whitespace-nowrap shrink-0"
             >
               <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-              <span>Start Race</span>
+              <span>{isStack ? 'Start Stack' : isInbox ? 'Start Blitz' : 'Start Race'}</span>
             </button>
           ) : (
             <div className="inline-flex h-11 items-center gap-2 rounded-xl border border-white/12 bg-white/5 px-4 text-xs font-medium text-slate-300 whitespace-nowrap shrink-0">

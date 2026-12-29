@@ -210,14 +210,16 @@ export function DeadlineDriftCanvas({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const isCoarsePointer =
+      window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
     let rafId = 0;
     let lastTime = performance.now();
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = Math.min(window.devicePixelRatio || 1, isCoarsePointer ? 1.5 : 2);
     let viewW = window.innerWidth;
     let viewH = window.visualViewport?.height ?? window.innerHeight;
 
     const resize = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, isCoarsePointer ? 1.5 : 2);
       viewW = window.innerWidth;
       viewH = window.visualViewport?.height ?? window.innerHeight;
       canvas.width = Math.max(1, Math.floor(viewW * dpr));
@@ -230,11 +232,22 @@ export function DeadlineDriftCanvas({
     window.addEventListener('orientationchange', resize);
     window.visualViewport?.addEventListener('resize', resize);
 
-    // Input state
+    // Input state — always clear stale refs on every new run
+    climbRequestedRef.current = false;
+    focusRequestedRef.current = false;
     let holdingClimb = false;
     let wasHolding = false;
-    let activePointerId: number | null = null;
+    const activePointers = new Set<number>();
     let shiftHeld = false;
+    let userHasSteeredThisRun = false;
+
+    const resetAllInputs = () => {
+      holdingClimb = false;
+      shiftHeld = false;
+      activePointers.clear();
+      climbRequestedRef.current = false;
+      focusRequestedRef.current = false;
+    };
 
     // Flight state
     let world: GeneratedWorld = createWorld(seed);
@@ -251,6 +264,7 @@ export function DeadlineDriftCanvas({
     let focus = 40; // start partially charged so player can try focus quickly after a graze
     let slowMoActive = false;
     let alive = true;
+    let launchGraceTimer = 0.75;
     let respawnTimer = 0;
     let invulnTimer = 0;
     let hitstopTimer = 0;
@@ -322,6 +336,7 @@ export function DeadlineDriftCanvas({
       const current = propsRef.current;
       if (current.mode === 'solo') {
         alive = false;
+        resetAllInputs();
         current.onSoloCrash({
           score: Math.floor(score),
           distance: Math.floor(planeX / 12),
@@ -330,6 +345,7 @@ export function DeadlineDriftCanvas({
         });
       } else if (current.mode === 'multi-race') {
         if (current.raceMode === 'blitz') {
+          resetAllInputs();
           respawnTimer = 1.15;
           invulnTimer = 1.65;
           multiplier = 1;
@@ -344,6 +360,7 @@ export function DeadlineDriftCanvas({
           });
         } else {
           alive = false;
+          resetAllInputs();
           current.onMultiCrash({
             finalScore: Math.floor(score),
             finalDistance: Math.floor(planeX / 12),
@@ -356,6 +373,9 @@ export function DeadlineDriftCanvas({
     };
 
     // Keyboard & Pointer Listeners
+    const isPlayableMode = () =>
+      propsRef.current.mode === 'solo' || propsRef.current.mode === 'multi-race';
+
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
@@ -364,7 +384,10 @@ export function DeadlineDriftCanvas({
       if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
         e.preventDefault();
         driftAudio.unlock();
-        holdingClimb = true;
+        if (isPlayableMode()) {
+          holdingClimb = true;
+          userHasSteeredThisRun = true;
+        }
       }
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
         shiftHeld = true;
@@ -382,15 +405,15 @@ export function DeadlineDriftCanvas({
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      if (!isPlayableMode()) return;
       if (e.button === 2) {
         shiftHeld = true;
         return;
       }
       driftAudio.unlock();
-      if (activePointerId === null) {
-        activePointerId = e.pointerId;
-        holdingClimb = true;
-      }
+      activePointers.add(e.pointerId);
+      holdingClimb = true;
+      userHasSteeredThisRun = true;
     };
 
     const onPointerUp = (e: PointerEvent) => {
@@ -398,30 +421,48 @@ export function DeadlineDriftCanvas({
         shiftHeld = false;
         return;
       }
-      if (e.pointerId === activePointerId) {
-        activePointerId = null;
+      activePointers.delete(e.pointerId);
+      if (activePointers.size === 0) {
         holdingClimb = false;
       }
     };
 
+    const onTouchEndSafety = (e: TouchEvent) => {
+      // Safety net for mobile Safari/Chrome if a pointerup event is dropped
+      if (e.touches.length === 0) {
+        activePointers.clear();
+        holdingClimb = false;
+        if (!(e.target instanceof Element) || !e.target.closest('button')) {
+          climbRequestedRef.current = false;
+          focusRequestedRef.current = false;
+        }
+      }
+    };
+
     const onContextMenu = (e: MouseEvent) => {
-      if (propsRef.current.mode === 'solo' || propsRef.current.mode === 'multi-race') {
+      if (isPlayableMode()) {
         e.preventDefault();
       }
     };
 
     const onWindowBlur = () => {
-      holdingClimb = false;
-      shiftHeld = false;
-      activePointerId = null;
+      resetAllInputs();
+    };
+
+    const onVisibilityChange = () => {
+      resetAllInputs();
+      lastTime = performance.now();
     };
 
     window.addEventListener('keydown', onKeyDown, { passive: false });
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onWindowBlur);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     canvas.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerUp);
+    window.addEventListener('touchend', onTouchEndSafety, { passive: true });
+    window.addEventListener('touchcancel', onTouchEndSafety, { passive: true });
     canvas.addEventListener('contextmenu', onContextMenu);
 
     const drawPaperPlane = (
@@ -440,9 +481,15 @@ export function DeadlineDriftCanvas({
       ctx.globalAlpha = opacity;
       ctx.scale(scale, scale);
 
-      if (glowPower > 0.05) {
-        ctx.shadowColor = colorAccent;
-        ctx.shadowBlur = 12 + glowPower * 16;
+      // Fast layered soft wing halo instead of expensive software shadowBlur
+      if (glowPower > 0.08) {
+        ctx.save();
+        ctx.globalAlpha = opacity * (0.14 + glowPower * 0.18);
+        ctx.fillStyle = colorAccent;
+        ctx.beginPath();
+        ctx.ellipse(2, 0, 32, 16, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       }
 
       const t = propsRef.current.theme;
@@ -841,16 +888,27 @@ export function DeadlineDriftCanvas({
 
               // Satisfying responsive climb/dive physics (keyboard, canvas tap, or dedicated touch button)
               const isClimbing = holdingClimb || climbRequestedRef.current;
-              const accel = isClimbing ? -1080 : 880;
-              if (isClimbing && !wasHolding) {
-                driftAudio.playClimbTick();
+              if (isClimbing) {
+                userHasSteeredThisRun = true;
+              }
+              if (launchGraceTimer > 0) {
+                launchGraceTimer = Math.max(0, launchGraceTimer - rawDt);
+              }
+
+              // Brief forgiving hover on launch until player deliberately climbs or grace expires
+              if (!userHasSteeredThisRun && launchGraceTimer > 0) {
+                planeVy += (VIRTUAL_HEIGHT * 0.5 - planeY) * 8 * dt - planeVy * 5 * dt;
+              } else {
+                const accel = isClimbing ? -1080 : 880;
+                if (isClimbing && !wasHolding) {
+                  driftAudio.playClimbTick();
+                }
+                planeVy += accel * dt;
+                planeVy = Math.max(-440, Math.min(460, planeVy));
+                // Slight air damping for silky control
+                planeVy *= isClimbing ? 0.992 : 0.995;
               }
               wasHolding = isClimbing;
-
-              planeVy += accel * dt;
-              planeVy = Math.max(-440, Math.min(460, planeVy));
-              // Slight air damping for silky control
-              planeVy *= isClimbing ? 0.992 : 0.995;
 
               planeX += flightSpeed * dt;
               planeY += planeVy * dt;
@@ -951,6 +1009,26 @@ export function DeadlineDriftCanvas({
           }
 
           extendWorld(world, planeX + viewW / scale + 1000);
+
+          // Prune far-behind obstacles and rings so mobile frame times stay constant
+          const pruneX = planeX - 900;
+          if (world.obstacles.length > 24 && world.obstacles[0].x + 380 < pruneX) {
+            let cut = 0;
+            while (
+              cut < world.obstacles.length &&
+              world.obstacles[cut].x + (world.obstacles[cut].kind === 'beam' ? world.obstacles[cut].width : 120) < pruneX
+            ) {
+              cut++;
+            }
+            if (cut > 0) world.obstacles.splice(0, cut);
+          }
+          if (world.rings.length > 20 && world.rings[0].x < pruneX) {
+            let cut = 0;
+            while (cut < world.rings.length && world.rings[cut].x < pruneX) {
+              cut++;
+            }
+            if (cut > 0) world.rings.splice(0, cut);
+          }
         }
 
         // Update particles
@@ -1041,10 +1119,17 @@ export function DeadlineDriftCanvas({
         ctx.save();
         ctx.translate(rx, ry);
         ctx.scale(0.56 * pulse, pulse);
+        // Outer glow stroke (fast GPU alternative to shadowBlur)
+        ctx.strokeStyle = activeTheme.ringGlow;
+        ctx.globalAlpha = 0.28;
+        ctx.lineWidth = Math.max(8, 12 * scale);
+        ctx.beginPath();
+        ctx.arc(0, 0, rr, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.globalAlpha = 1;
         ctx.strokeStyle = activeTheme.ringOuter;
         ctx.lineWidth = Math.max(2.5, 4 * scale);
-        ctx.shadowColor = activeTheme.ringGlow;
-        ctx.shadowBlur = 18;
         ctx.beginPath();
         ctx.arc(0, 0, rr, 0, Math.PI * 2);
         ctx.stroke();
@@ -1206,8 +1291,8 @@ export function DeadlineDriftCanvas({
         ctx.globalAlpha = alpha;
         ctx.font = `700 ${Math.max(13, 15 * scale)}px "Bricolage Grotesque", sans-serif`;
         ctx.textAlign = 'center';
-        ctx.shadowColor = 'rgba(0,0,0,0.65)';
-        ctx.shadowBlur = 8;
+        ctx.fillStyle = 'rgba(0,0,0,0.55)';
+        ctx.fillText(c.text, cx + 1, cy + 1.5);
         ctx.fillStyle = c.color;
         ctx.fillText(c.text, cx, cy);
         ctx.restore();
@@ -1263,10 +1348,14 @@ export function DeadlineDriftCanvas({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       canvas.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('touchend', onTouchEndSafety);
+      window.removeEventListener('touchcancel', onTouchEndSafety);
       canvas.removeEventListener('contextmenu', onContextMenu);
+      resetAllInputs();
     };
   }, [runNonce, seed, peersRef, focusRequestedRef, climbRequestedRef]);
 

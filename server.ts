@@ -11,6 +11,7 @@ import {
   MAX_ROOM_PLAYERS,
   PLAYER_COLORS,
   type ClientMessage,
+  type GameType,
   type PlayerSummary,
   type RaceMode,
   type RoomPhase,
@@ -33,6 +34,7 @@ interface ConnectedClient {
 
 interface InternalRoom {
   code: string;
+  gameType: GameType;
   phase: RoomPhase;
   mode: RaceMode;
   seed: number;
@@ -95,6 +97,7 @@ function buildSnapshot(room: InternalRoom): RoomSnapshot {
 
   return {
     code: room.code,
+    gameType: room.gameType,
     phase: room.phase,
     mode: room.mode,
     seed: room.seed,
@@ -201,6 +204,8 @@ function resetPlayersForLobby(room: InternalRoom): void {
     player.y = 0.5;
     player.angle = 0;
     player.boosting = false;
+    player.queueCount = 0;
+    player.combo = 0;
     player.finishTimeMs = null;
     player.ready = player.id === room.hostId;
   }
@@ -285,6 +290,8 @@ function handleMessage(client: ConnectedClient, msg: ClientMessage): void {
       removeClientFromRoom(client);
       const code = generateRoomCode();
       const mode: RaceMode = msg.mode === 'blitz' ? 'blitz' : 'survival';
+      const gameType: GameType =
+        msg.gameType === 'inbox' ? 'inbox' : msg.gameType === 'stack' ? 'stack' : 'drift';
       const player: PlayerSummary = {
         id: client.id,
         name: sanitizeName(msg.name),
@@ -301,10 +308,13 @@ function handleMessage(client: ConnectedClient, msg: ClientMessage): void {
         y: 0.5,
         angle: 0,
         boosting: false,
+        queueCount: 0,
+        combo: 0,
         finishTimeMs: null,
       };
       const room: InternalRoom = {
         code,
+        gameType,
         phase: 'lobby',
         mode,
         seed: randomSeed(),
@@ -359,6 +369,8 @@ function handleMessage(client: ConnectedClient, msg: ClientMessage): void {
         y: 0.5,
         angle: 0,
         boosting: false,
+        queueCount: 0,
+        combo: 0,
         finishTimeMs: null,
       };
       room.players.set(client.id, player);
@@ -434,6 +446,8 @@ function handleMessage(client: ConnectedClient, msg: ClientMessage): void {
         crashes: Math.floor(sanitizeNumber(s?.crashes, 0, 10_000, player.crashes)),
         boosting: Boolean(s?.boosting),
         alive: room.mode === 'blitz' ? true : Boolean(s?.alive),
+        queueCount: Math.floor(sanitizeNumber(s?.queueCount, 0, 50, player.queueCount)),
+        combo: Math.floor(sanitizeNumber(s?.combo, 0, 999, player.combo)),
       };
 
       player.x = sanitized.x;
@@ -446,8 +460,38 @@ function handleMessage(client: ConnectedClient, msg: ClientMessage): void {
       player.crashes = sanitized.crashes;
       player.boosting = sanitized.boosting;
       player.alive = sanitized.alive;
+      player.queueCount = sanitized.queueCount ?? player.queueCount;
+      player.combo = sanitized.combo ?? player.combo;
 
       broadcastDelta(room, client.id, sanitized);
+      return;
+    }
+
+    case 'player:attack': {
+      if (!client.roomCode) return;
+      const room = rooms.get(client.roomCode);
+      if (!room || room.phase !== 'racing' || (room.gameType !== 'inbox' && room.gameType !== 'stack')) return;
+      const sender = room.players.get(client.id);
+      if (!sender || !sender.alive) return;
+
+      const amount = Math.floor(sanitizeNumber(msg.amount, 1, 3, 2));
+      const opponents = Array.from(room.players.values()).filter(
+        (p) => p.id !== client.id && p.alive
+      );
+      if (opponents.length === 0) return;
+
+      // Target the leading alive opponent (highest score)
+      opponents.sort((a, b) => b.score - a.score);
+      const target = opponents[0];
+      const targetWs = room.clients.get(target.id);
+      if (targetWs) {
+        sendJson(targetWs, {
+          type: 'player:attacked',
+          fromPlayerId: sender.id,
+          fromName: sender.name,
+          amount,
+        });
+      }
       return;
     }
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   ClientMessage,
+  GameType,
   PlayerSummary,
   RaceMode,
   RoomSnapshot,
@@ -10,14 +11,21 @@ import type {
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected';
 
+export interface IncomingAttackEvent {
+  fromPlayerId: string;
+  fromName: string;
+  amount: number;
+}
+
 interface UseMultiplayerResult {
   status: ConnectionStatus;
   playerId: string | null;
   room: RoomSnapshot | null;
   error: string | null;
   peersRef: React.MutableRefObject<Map<string, PlayerSummary>>;
+  onAttackRef: React.MutableRefObject<((event: IncomingAttackEvent) => void) | null>;
   clearError: () => void;
-  createRoom: (name: string, mode: RaceMode) => void;
+  createRoom: (name: string, mode: RaceMode, gameType?: GameType) => void;
   joinRoom: (code: string, name: string) => void;
   leaveRoom: () => void;
   setMode: (mode: RaceMode) => void;
@@ -25,6 +33,7 @@ interface UseMultiplayerResult {
   startRace: () => void;
   returnToLobby: () => void;
   sendTelemetry: (state: TelemetryPayload) => void;
+  sendAttack: (amount: number) => void;
   sendCrash: (payload: {
     finalScore: number;
     finalDistance: number;
@@ -44,6 +53,7 @@ export function useMultiplayer(): UseMultiplayerResult {
   const reconnectTimerRef = useRef<number | null>(null);
   const intentionalCloseRef = useRef(false);
   const peersRef = useRef<Map<string, PlayerSummary>>(new Map());
+  const onAttackRef = useRef<((event: IncomingAttackEvent) => void) | null>(null);
   const selfIdRef = useRef<string | null>(null);
   const lastTelemetrySentRef = useRef(0);
 
@@ -110,8 +120,18 @@ export function useMultiplayer(): UseMultiplayerResult {
                   crashes: msg.state.crashes,
                   boosting: msg.state.boosting,
                   alive: msg.state.alive,
+                  queueCount: msg.state.queueCount ?? existing.queueCount,
+                  combo: msg.state.combo ?? existing.combo,
                 });
               }
+              break;
+            }
+            case 'player:attacked': {
+              onAttackRef.current?.({
+                fromPlayerId: msg.fromPlayerId,
+                fromName: msg.fromName,
+                amount: msg.amount,
+              });
               break;
             }
           }
@@ -144,9 +164,9 @@ export function useMultiplayer(): UseMultiplayerResult {
   }, []);
 
   const createRoom = useCallback(
-    (name: string, mode: RaceMode) => {
+    (name: string, mode: RaceMode, gameType: GameType = 'drift') => {
       setError(null);
-      send({ type: 'room:create', name, mode });
+      send({ type: 'room:create', name, mode, gameType });
     },
     [send]
   );
@@ -181,6 +201,13 @@ export function useMultiplayer(): UseMultiplayerResult {
     [send]
   );
 
+  const sendAttack = useCallback(
+    (amount: number) => {
+      send({ type: 'player:attack', amount });
+    },
+    [send]
+  );
+
   const sendCrash = useCallback(
     (payload: {
       finalScore: number;
@@ -200,6 +227,7 @@ export function useMultiplayer(): UseMultiplayerResult {
     room,
     error,
     peersRef,
+    onAttackRef,
     clearError: () => setError(null),
     createRoom,
     joinRoom,
@@ -209,6 +237,7 @@ export function useMultiplayer(): UseMultiplayerResult {
     startRace,
     returnToLobby,
     sendTelemetry,
+    sendAttack,
     sendCrash,
   };
 }

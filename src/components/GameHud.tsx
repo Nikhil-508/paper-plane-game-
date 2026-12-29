@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Volume2, VolumeX, LogOut, Zap, Palette, ArrowUp } from 'lucide-react';
 import type { LiveHudSnapshot } from './DeadlineDriftCanvas';
 import type { BackgroundTheme, ThemeId } from '../game/themes';
@@ -43,6 +43,22 @@ export function GameHud({
   const [themeOpen, setThemeOpen] = useState(false);
   const [climbHeld, setClimbHeld] = useState(false);
 
+  // Always release mobile climb/focus inputs if HUD unmounts or player crashes
+  useEffect(() => {
+    return () => {
+      onClimbPress(false);
+      onFocusPress(false);
+    };
+  }, [onClimbPress, onFocusPress]);
+
+  useEffect(() => {
+    if (!hud.alive) {
+      setClimbHeld(false);
+      onClimbPress(false);
+      onFocusPress(false);
+    }
+  }, [hud.alive, onClimbPress, onFocusPress]);
+
   const formatClock = (seconds: number) => {
     const clamped = Math.max(0, Math.ceil(seconds));
     const mins = Math.floor(clamped / 60);
@@ -50,27 +66,35 @@ export function GameHud({
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
+  const safeCapture = (target: HTMLButtonElement, pointerId: number) => {
+    try {
+      target.setPointerCapture(pointerId);
+    } catch {
+      // Some mobile browsers throw when capture is unavailable
+    }
+  };
+
   const handleClimbDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    safeCapture(e.currentTarget, e.pointerId);
     setClimbHeld(true);
     onClimbPress(true);
   };
 
-  const handleClimbUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
+  const handleClimbUp = (e?: React.SyntheticEvent<HTMLButtonElement>) => {
+    e?.stopPropagation();
     setClimbHeld(false);
     onClimbPress(false);
   };
 
   const handleFocusDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     e.stopPropagation();
-    e.currentTarget.setPointerCapture?.(e.pointerId);
+    safeCapture(e.currentTarget, e.pointerId);
     onFocusPress(true);
   };
 
-  const handleFocusUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    e.stopPropagation();
+  const handleFocusUp = (e?: React.SyntheticEvent<HTMLButtonElement>) => {
+    e?.stopPropagation();
     onFocusPress(false);
   };
 
@@ -257,6 +281,8 @@ export function GameHud({
             onPointerUp={handleFocusUp}
             onPointerCancel={handleFocusUp}
             onLostPointerCapture={handleFocusUp}
+            onTouchEnd={handleFocusUp}
+            onTouchCancel={handleFocusUp}
             aria-label="Hold for Focus slow motion"
             className={`pointer-events-auto flex min-h-[60px] min-w-[104px] touch-none cursor-pointer flex-col justify-between rounded-2xl border px-3.5 py-2.5 backdrop-blur-md transition-transform active:scale-[0.96] ${
               hud.slowMoActive
@@ -307,6 +333,8 @@ export function GameHud({
             onPointerUp={handleClimbUp}
             onPointerCancel={handleClimbUp}
             onLostPointerCapture={handleClimbUp}
+            onTouchEnd={handleClimbUp}
+            onTouchCancel={handleClimbUp}
             aria-label="Hold to climb, release to dive"
             className={`pointer-events-auto flex min-h-[68px] min-w-[116px] touch-none cursor-pointer flex-col items-center justify-center gap-1 rounded-2xl border px-4 py-2.5 backdrop-blur-md transition-all active:scale-[0.95] ${
               climbHeld

@@ -1,3 +1,4 @@
+export type GameType = 'drift' | 'inbox' | 'stack';
 export type RaceMode = 'survival' | 'blitz';
 export type RoomPhase = 'lobby' | 'countdown' | 'racing' | 'finished';
 
@@ -30,11 +31,14 @@ export interface PlayerSummary {
   y: number;
   angle: number;
   boosting: boolean;
+  queueCount: number;
+  combo: number;
   finishTimeMs: number | null;
 }
 
 export interface RoomSnapshot {
   code: string;
+  gameType: GameType;
   phase: RoomPhase;
   mode: RaceMode;
   seed: number;
@@ -57,10 +61,12 @@ export interface TelemetryPayload {
   crashes: number;
   boosting: boolean;
   alive: boolean;
+  queueCount?: number;
+  combo?: number;
 }
 
 export type ClientMessage =
-  | { type: 'room:create'; name: string; mode: RaceMode }
+  | { type: 'room:create'; name: string; mode: RaceMode; gameType?: GameType }
   | { type: 'room:join'; code: string; name: string }
   | { type: 'room:leave' }
   | { type: 'room:mode'; mode: RaceMode }
@@ -68,6 +74,7 @@ export type ClientMessage =
   | { type: 'room:start' }
   | { type: 'room:rematch' }
   | { type: 'player:state'; state: TelemetryPayload }
+  | { type: 'player:attack'; amount: number }
   | { type: 'player:crash'; finalScore: number; finalDistance: number; grazes: number; bestMultiplier: number; crashes: number };
 
 export type ServerMessage =
@@ -75,4 +82,5 @@ export type ServerMessage =
   | { type: 'room:snapshot'; room: RoomSnapshot }
   | { type: 'room:left' }
   | { type: 'room:error'; message: string }
-  | { type: 'player:delta'; playerId: string; state: TelemetryPayload };
+  | { type: 'player:delta'; playerId: string; state: TelemetryPayload }
+  | { type: 'player:attacked'; fromPlayerId: string; fromName: string; amount: number };

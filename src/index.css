@@ -70,6 +70,42 @@
   animation: phone-tilt 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
+@keyframes card-fly-trash {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); opacity: 1; }
+  100% { transform: translate3d(-145%, 18px, 0) rotate(-18deg) scale(0.86); opacity: 0; }
+}
+@keyframes card-fly-urgent {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); opacity: 1; }
+  100% { transform: translate3d(0, -145%, 0) rotate(-3deg) scale(0.86); opacity: 0; }
+}
+@keyframes card-fly-archive {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); opacity: 1; }
+  100% { transform: translate3d(145%, 18px, 0) rotate(18deg) scale(0.86); opacity: 0; }
+}
+@keyframes card-fly-flag {
+  0% { transform: translate3d(0, 0, 0) rotate(0deg) scale(1); opacity: 1; }
+  100% { transform: translate3d(0, 145%, 0) rotate(3deg) scale(0.86); opacity: 0; }
+}
+@keyframes inbox-shake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  18% { transform: translate3d(-9px, 3px, 0); }
+  36% { transform: translate3d(8px, -3px, 0); }
+  54% { transform: translate3d(-6px, 2px, 0); }
+  72% { transform: translate3d(4px, -1px, 0); }
+}
+@keyframes inbox-callout {
+  0% { transform: translate3d(-50%, 8px, 0) scale(0.82); opacity: 0; }
+  20% { transform: translate3d(-50%, -8px, 0) scale(1.06); opacity: 1; }
+  100% { transform: translate3d(-50%, -44px, 0) scale(0.95); opacity: 0; }
+}
+
+.animate-fly-trash { animation: card-fly-trash 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.animate-fly-urgent { animation: card-fly-urgent 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.animate-fly-archive { animation: card-fly-archive 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.animate-fly-flag { animation: card-fly-flag 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.animate-inbox-shake { animation: inbox-shake 260ms ease-out; }
+.animate-inbox-callout { animation: inbox-callout 680ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

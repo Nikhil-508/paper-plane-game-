@@ -1,19 +1,24 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Users, RotateCcw, Trophy, Volume2, VolumeX, Palette } from 'lucide-react';
+import { Play, Users, RotateCcw, Trophy, Volume2, VolumeX, Palette, Gamepad2 } from 'lucide-react';
 import {
   DeadlineDriftCanvas,
   type CanvasRunMode,
   type LiveHudSnapshot,
 } from './components/DeadlineDriftCanvas';
 import { GameHud } from './components/GameHud';
+import { ArcadeGalleryModal } from './components/ArcadeGalleryModal';
+import { InboxZeroBlitz } from './components/InboxZeroBlitz';
+import { StackRush } from './components/StackRush';
 import { MultiplayerLobby } from './components/MultiplayerLobby';
 import { RotateDeviceOverlay } from './components/RotateDeviceOverlay';
 import { ThemePicker } from './components/ThemePicker';
 import { useMultiplayer } from './hooks/useMultiplayer';
 import { useMobileOrientation } from './hooks/useMobileOrientation';
 import { driftAudio } from './game/audio';
+import { inboxAudio } from './game/inboxAudio';
+import { stackAudio } from './game/stackAudio';
 import { THEME_BY_ID, THEME_STORAGE_KEY, type ThemeId } from './game/themes';
-import type { PlayerSummary, RaceMode } from './shared/protocol';
+import type { GameType, PlayerSummary, RaceMode } from './shared/protocol';
 
 const BEST_SCORE_KEY = 'deadline-drift-best-score';
 const PILOT_NAME_KEY = 'deadline-drift-pilot-name';
@@ -45,6 +50,13 @@ const DEFAULT_HUD: LiveHudSnapshot = {
 export default function App() {
   const mp = useMultiplayer();
 
+  const [activeGame, setActiveGame] = useState<GameType>(() => {
+    if (typeof window === 'undefined') return 'stack';
+    const g = new URLSearchParams(window.location.search).get('game');
+    if (g === 'drift' || g === 'inbox' || g === 'stack') return g;
+    return 'stack';
+  });
+  const [galleryOpen, setGalleryOpen] = useState(false);
   const [soloScreen, setSoloScreen] = useState<SoloScreen>('title');
   const [soloSeed, setSoloSeed] = useState(() => Math.floor(Math.random() * 1_000_000) + 1);
   const [runNonce, setRunNonce] = useState(1);
@@ -99,19 +111,32 @@ export default function App() {
   const raceStartLocalRef = useRef<number | null>(null);
   const lastRoomPhaseRef = useRef<string>('none');
 
-  // Auto-detect shared room invite code from URL query (?room=XXXXX)
+  // Auto-detect shared room invite code & game from URL query (?game=inbox&room=XXXXX)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const roomParam = params.get('room');
+    const gameParam = params.get('game');
+    if (gameParam === 'drift' || gameParam === 'inbox' || gameParam === 'stack') {
+      setActiveGame(gameParam);
+    }
     if (roomParam) {
       setJoinCode(roomParam.toUpperCase().slice(0, 6));
       setShowMultiPanel(true);
     }
   }, []);
 
+  // Automatically switch active game view when joining a room of either game
+  useEffect(() => {
+    if (mp.room && mp.room.gameType !== activeGame) {
+      setActiveGame(mp.room.gameType);
+    }
+  }, [mp.room, activeGame]);
+
   // Sync audio mute state
   useEffect(() => {
     driftAudio.setMuted(muted);
+    inboxAudio.setMuted(muted);
+    stackAudio.setMuted(muted);
   }, [muted]);
 
   // Persist pilot name
@@ -138,6 +163,10 @@ export default function App() {
     const prevPhase = lastRoomPhaseRef.current;
     const phase = mp.room.phase;
     lastRoomPhaseRef.current = phase;
+
+    if (mp.room.gameType !== 'drift') {
+      return;
+    }
 
     if (phase === 'countdown') {
       if (lastCountdownRef.current !== mp.room.countdownRemaining) {
@@ -202,18 +231,19 @@ export default function App() {
 
   const startSoloRun = useCallback(() => {
     driftAudio.unlock();
-    if (orientation.isTouchDevice) {
-      void orientation.tryLockLandscape();
-    }
+    climbRequestedRef.current = false;
+    focusRequestedRef.current = false;
     setSoloResult(null);
     setHud(DEFAULT_HUD);
     setSoloSeed(Math.floor(Math.random() * 1_000_000) + 1);
     setRunNonce((n) => n + 1);
     setSoloScreen('playing');
-  }, [orientation]);
+  }, []);
 
   const handleSoloCrash = useCallback(
     (result: { score: number; distance: number; grazes: number; bestMultiplier: number }) => {
+      climbRequestedRef.current = false;
+      focusRequestedRef.current = false;
       const isNewBest = result.score > bestScore;
       if (isNewBest) {
         setBestScore(result.score);
@@ -232,7 +262,7 @@ export default function App() {
   const handleCreateRoom = () => {
     driftAudio.unlock();
     const name = pilotName.trim() || 'Pilot';
-    mp.createRoom(name, createMode);
+    mp.createRoom(name, createMode, 'drift');
   };
 
   const handleJoinRoom = (e: React.FormEvent) => {
@@ -245,6 +275,8 @@ export default function App() {
   };
 
   const handleExitToMenu = () => {
+    climbRequestedRef.current = false;
+    focusRequestedRef.current = false;
     if (mp.room) {
       mp.leaveRoom();
     }
@@ -252,6 +284,14 @@ export default function App() {
     setSoloResult(null);
     setRunNonce((n) => n + 1);
   };
+
+  const handleFocusPress = useCallback((pressed: boolean) => {
+    focusRequestedRef.current = pressed;
+  }, []);
+
+  const handleClimbPress = useCallback((pressed: boolean) => {
+    climbRequestedRef.current = pressed;
+  }, []);
 
   const canvasMode: CanvasRunMode = useMemo(() => {
     if (mp.room) {
@@ -285,6 +325,93 @@ export default function App() {
     });
   }, [mp.room]);
 
+  const handleSelectGame = useCallback(
+    (target: GameType) => {
+      if (target !== activeGame) {
+        if (mp.room) {
+          mp.leaveRoom();
+        }
+        climbRequestedRef.current = false;
+        focusRequestedRef.current = false;
+        setSoloScreen('title');
+        setSoloResult(null);
+        setActiveGame(target);
+      }
+      setGalleryOpen(false);
+    },
+    [activeGame, mp]
+  );
+
+  if (activeGame === 'stack') {
+    return (
+      <>
+        <StackRush
+          muted={muted}
+          onToggleMute={() => setMuted((m) => !m)}
+          onOpenGallery={() => setGalleryOpen(true)}
+          pilotName={pilotName}
+          onPilotNameChange={setPilotName}
+          joinCode={joinCode}
+          onJoinCodeChange={setJoinCode}
+          autoOpenMulti={showMultiPanel}
+          mp={mp}
+          standings={standings}
+        />
+        {mp.room && mp.room.gameType === 'stack' && mp.room.phase === 'lobby' && (
+          <MultiplayerLobby
+            room={mp.room}
+            selfId={mp.playerId}
+            onSetMode={mp.setMode}
+            onStartRace={mp.startRace}
+            onLeave={mp.leaveRoom}
+          />
+        )}
+        {galleryOpen && (
+          <ArcadeGalleryModal
+            activeGame={activeGame}
+            onSelectGame={handleSelectGame}
+            onClose={() => setGalleryOpen(false)}
+          />
+        )}
+      </>
+    );
+  }
+
+  if (activeGame === 'inbox') {
+    return (
+      <>
+        <InboxZeroBlitz
+          muted={muted}
+          onToggleMute={() => setMuted((m) => !m)}
+          onSwitchGame={() => setGalleryOpen(true)}
+          pilotName={pilotName}
+          onPilotNameChange={setPilotName}
+          joinCode={joinCode}
+          onJoinCodeChange={setJoinCode}
+          autoOpenMulti={showMultiPanel}
+          mp={mp}
+          standings={standings}
+        />
+        {mp.room && mp.room.gameType === 'inbox' && mp.room.phase === 'lobby' && (
+          <MultiplayerLobby
+            room={mp.room}
+            selfId={mp.playerId}
+            onSetMode={mp.setMode}
+            onStartRace={mp.startRace}
+            onLeave={mp.leaveRoom}
+          />
+        )}
+        {galleryOpen && (
+          <ArcadeGalleryModal
+            activeGame={activeGame}
+            onSelectGame={handleSelectGame}
+            onClose={() => setGalleryOpen(false)}
+          />
+        )}
+      </>
+    );
+  }
+
   return (
     <div
       className="relative h-[100dvh] w-screen overflow-hidden text-slate-100"
@@ -307,9 +434,18 @@ export default function App() {
         onMultiCrash={mp.sendCrash}
       />
 
-      {/* Theme & Audio toggles on Title / Lobby / End screens */}
+      {/* Game switcher, Theme & Audio toggles on Title / Lobby / End screens */}
       {!isInActiveHud && (
         <div className="fixed safe-top-right z-40 flex items-center gap-2 md:right-5 md:top-5">
+          <button
+            type="button"
+            onClick={() => setGalleryOpen(true)}
+            className="inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-slate-950/55 px-3 text-xs font-medium text-slate-100 backdrop-blur-md transition-colors hover:bg-slate-900/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 md:h-10 whitespace-nowrap shrink-0"
+          >
+            <Gamepad2 className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+            <span>Games</span>
+          </button>
+
           <div className="relative">
             <button
               type="button"
@@ -369,12 +505,8 @@ export default function App() {
           onSelectTheme={setThemeId}
           onToggleMute={() => setMuted((m) => !m)}
           onExit={handleExitToMenu}
-          onFocusPress={(pressed) => {
-            focusRequestedRef.current = pressed;
-          }}
-          onClimbPress={(pressed) => {
-            climbRequestedRef.current = pressed;
-          }}
+          onFocusPress={handleFocusPress}
+          onClimbPress={handleClimbPress}
         />
       )}
 
@@ -712,6 +844,15 @@ export default function App() {
         <RotateDeviceOverlay
           onTryLock={orientation.tryLockLandscape}
           lockSupported={orientation.lockSupported}
+        />
+      )}
+
+      {/* Games & Concept Previews Gallery */}
+      {galleryOpen && (
+        <ArcadeGalleryModal
+          activeGame={activeGame}
+          onSelectGame={handleSelectGame}
+          onClose={() => setGalleryOpen(false)}
         />
       )}
     </div>

@@ -63,9 +63,9 @@ export function MultiplayerLobby({
   };
 
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center p-4">
-      <div className="w-full max-w-lg rounded-2xl border border-white/14 bg-[#0d1522]/88 p-6 text-slate-100 shadow-2xl backdrop-blur-xl md:p-8">
-        <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-5">
+    <div className="fixed inset-0 z-30 flex items-center justify-center p-3 safe-pad-hud md:p-4">
+      <div className="max-h-[calc(100dvh-24px)] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/14 bg-[#0d1522]/88 p-4 text-slate-100 shadow-2xl backdrop-blur-xl sm:p-6 md:p-8">
+        <div className="flex items-start justify-between gap-4 border-b border-white/10 pb-4 sm:pb-5">
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
               <Users className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />

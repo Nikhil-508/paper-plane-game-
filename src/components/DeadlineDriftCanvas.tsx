@@ -11,6 +11,7 @@ import {
   type Obstacle,
 } from '../game/worldGen';
 import { driftAudio } from '../game/audio';
+import type { BackgroundTheme } from '../game/themes';
 import type { PlayerSummary, RaceMode, TelemetryPayload } from '../shared/protocol';
 
 export interface LiveHudSnapshot {
@@ -35,8 +36,11 @@ interface DeadlineDriftCanvasProps {
   seed: number;
   runNonce: number;
   selfId: string | null;
+  theme: BackgroundTheme;
+  pausedForRotate?: boolean;
   peersRef: React.MutableRefObject<Map<string, PlayerSummary>>;
   focusRequestedRef: React.MutableRefObject<boolean>;
+  climbRequestedRef: React.MutableRefObject<boolean>;
   onHudUpdate: (hud: LiveHudSnapshot) => void;
   onSoloCrash: (result: {
     score: number;
@@ -135,14 +139,25 @@ const DUST_MOTES = Array.from({ length: 42 }, (_, i) => ({
   alpha: 0.14 + (i % 4) * 0.06,
 }));
 
+const RAIN_DROPS = Array.from({ length: 72 }, (_, i) => ({
+  x: (i * 173) % 1600,
+  y: (i * 97) % VIRTUAL_HEIGHT,
+  len: 18 + (i % 4) * 10,
+  speed: 620 + (i % 5) * 110,
+  alpha: 0.22 + (i % 3) * 0.12,
+}));
+
 export function DeadlineDriftCanvas({
   mode,
   raceMode,
   seed,
   runNonce,
   selfId,
+  theme,
+  pausedForRotate = false,
   peersRef,
   focusRequestedRef,
+  climbRequestedRef,
   onHudUpdate,
   onSoloCrash,
   onTelemetry,
@@ -155,6 +170,8 @@ export function DeadlineDriftCanvas({
     raceMode,
     seed,
     selfId,
+    theme,
+    pausedForRotate,
     onHudUpdate,
     onSoloCrash,
     onTelemetry,
@@ -167,12 +184,25 @@ export function DeadlineDriftCanvas({
       raceMode,
       seed,
       selfId,
+      theme,
+      pausedForRotate,
       onHudUpdate,
       onSoloCrash,
       onTelemetry,
       onMultiCrash,
     };
-  }, [mode, raceMode, seed, selfId, onHudUpdate, onSoloCrash, onTelemetry, onMultiCrash]);
+  }, [
+    mode,
+    raceMode,
+    seed,
+    selfId,
+    theme,
+    pausedForRotate,
+    onHudUpdate,
+    onSoloCrash,
+    onTelemetry,
+    onMultiCrash,
+  ]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -184,12 +214,12 @@ export function DeadlineDriftCanvas({
     let lastTime = performance.now();
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
     let viewW = window.innerWidth;
-    let viewH = window.innerHeight;
+    let viewH = window.visualViewport?.height ?? window.innerHeight;
 
     const resize = () => {
       dpr = Math.min(window.devicePixelRatio || 1, 2);
       viewW = window.innerWidth;
-      viewH = window.innerHeight;
+      viewH = window.visualViewport?.height ?? window.innerHeight;
       canvas.width = Math.max(1, Math.floor(viewW * dpr));
       canvas.height = Math.max(1, Math.floor(viewH * dpr));
       canvas.style.width = `${viewW}px`;
@@ -197,6 +227,8 @@ export function DeadlineDriftCanvas({
     };
     resize();
     window.addEventListener('resize', resize);
+    window.addEventListener('orientationchange', resize);
+    window.visualViewport?.addEventListener('resize', resize);
 
     // Input state
     let holdingClimb = false;
@@ -413,13 +445,15 @@ export function DeadlineDriftCanvas({
         ctx.shadowBlur = 12 + glowPower * 16;
       }
 
+      const t = propsRef.current.theme;
+
       // Main upper sunlit wing
       ctx.beginPath();
       ctx.moveTo(28, 0);
       ctx.lineTo(-24, -15);
       ctx.lineTo(-14, -2);
       ctx.closePath();
-      ctx.fillStyle = isSelf ? '#F7F4EE' : colorAccent;
+      ctx.fillStyle = isSelf ? t.planeTop : colorAccent;
       ctx.fill();
 
       // Inner crease / valley fold
@@ -428,7 +462,7 @@ export function DeadlineDriftCanvas({
       ctx.lineTo(-14, -2);
       ctx.lineTo(-12, 8);
       ctx.closePath();
-      ctx.fillStyle = isSelf ? '#93A2B6' : '#0F172A';
+      ctx.fillStyle = isSelf ? t.planeValley : '#0F172A';
       ctx.fill();
 
       // Lower wing flap
@@ -437,7 +471,7 @@ export function DeadlineDriftCanvas({
       ctx.lineTo(-12, 8);
       ctx.lineTo(-24, 13);
       ctx.closePath();
-      ctx.fillStyle = isSelf ? '#CFD7E2' : colorAccent;
+      ctx.fillStyle = isSelf ? t.planeBottom : colorAccent;
       ctx.fill();
 
       // Subtle paper fiber highlight line
@@ -451,24 +485,26 @@ export function DeadlineDriftCanvas({
       ctx.beginPath();
       ctx.moveTo(28, 0);
       ctx.lineTo(-24, 13);
-      ctx.strokeStyle = isSelf ? 'rgba(245, 158, 11, 0.72)' : 'rgba(255,255,255,0.55)';
+      ctx.strokeStyle = isSelf ? t.planeOutline : 'rgba(255,255,255,0.55)';
       ctx.lineWidth = 1.1;
       ctx.stroke();
 
       ctx.restore();
     };
 
-    const drawSkylineBackground = (camX: number, scale: number) => {
-      // Rich dusk gradient
+    const drawSkylineBackground = (camX: number, scale: number, nowMs: number) => {
+      const t = propsRef.current.theme;
+
+      // Sky gradient
       const skyGrad = ctx.createLinearGradient(0, 0, viewW * 0.85, viewH);
-      skyGrad.addColorStop(0, '#142134');
-      skyGrad.addColorStop(0.45, '#253953');
-      skyGrad.addColorStop(0.78, '#464d60');
-      skyGrad.addColorStop(1, '#795b49');
+      skyGrad.addColorStop(0, t.skyStops[0]);
+      skyGrad.addColorStop(0.45, t.skyStops[1]);
+      skyGrad.addColorStop(0.78, t.skyStops[2]);
+      skyGrad.addColorStop(1, t.skyStops[3]);
       ctx.fillStyle = skyGrad;
       ctx.fillRect(0, 0, viewW, viewH);
 
-      // Warm dusk atmospheric glow off right horizon
+      // Atmospheric horizon glow off right horizon
       const sunGrad = ctx.createRadialGradient(
         viewW * 0.88,
         viewH * 0.42,
@@ -477,16 +513,16 @@ export function DeadlineDriftCanvas({
         viewH * 0.42,
         Math.max(viewW, viewH) * 0.68
       );
-      sunGrad.addColorStop(0, 'rgba(245, 158, 11, 0.24)');
-      sunGrad.addColorStop(0.45, 'rgba(217, 119, 6, 0.08)');
-      sunGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+      sunGrad.addColorStop(0, t.sunGlow[0]);
+      sunGrad.addColorStop(0.45, t.sunGlow[1]);
+      sunGrad.addColorStop(1, t.sunGlow[2]);
       ctx.fillStyle = sunGrad;
       ctx.fillRect(0, 0, viewW, viewH);
 
       // Subtle diagonal architectural light beam
       ctx.save();
-      ctx.globalAlpha = 0.06;
-      ctx.fillStyle = '#FDE68A';
+      ctx.globalAlpha = t.sunBeamAlpha;
+      ctx.fillStyle = t.sunBeam;
       ctx.beginPath();
       ctx.moveTo(viewW * 0.55, 0);
       ctx.lineTo(viewW * 0.76, 0);
@@ -505,9 +541,9 @@ export function DeadlineDriftCanvas({
           if (bx + bw < -20 || bx > viewW + 20) continue;
           const bh = b.height * scale;
           const by = viewH - bh;
-          ctx.fillStyle = 'rgba(24, 37, 56, 0.56)';
+          ctx.fillStyle = t.farBuilding;
           ctx.fillRect(bx, by, bw, bh);
-          ctx.fillStyle = 'rgba(245, 189, 120, 0.06)';
+          ctx.fillStyle = t.farRim;
           ctx.fillRect(bx + bw - 2 * scale, by, 2 * scale, bh);
         }
       }
@@ -523,13 +559,13 @@ export function DeadlineDriftCanvas({
           const by = viewH - bh;
 
           const grad = ctx.createLinearGradient(bx, by, bx + bw, viewH);
-          grad.addColorStop(0, 'rgba(34, 49, 71, 0.72)');
-          grad.addColorStop(1, 'rgba(17, 26, 40, 0.86)');
+          grad.addColorStop(0, t.midBuildingTop);
+          grad.addColorStop(1, t.midBuildingBottom);
           ctx.fillStyle = grad;
           ctx.fillRect(bx, by, bw, bh);
 
           // Window bands
-          ctx.fillStyle = 'rgba(255, 224, 178, 0.08)';
+          ctx.fillStyle = t.midWindow;
           const rowH = Math.max(8, 22 * scale);
           const colW = Math.max(10, 26 * scale);
           for (let ry = 1; ry < b.litRows; ry++) {
@@ -544,15 +580,15 @@ export function DeadlineDriftCanvas({
           }
 
           // Vertical steel rim highlight
-          ctx.fillStyle = 'rgba(251, 191, 36, 0.1)';
+          ctx.fillStyle = t.midRim;
           ctx.fillRect(bx + bw - 2 * scale, by, 2 * scale, bh);
         }
       }
 
       // Soft horizon fog mist
       const fogGrad = ctx.createLinearGradient(0, viewH * 0.72, 0, viewH);
-      fogGrad.addColorStop(0, 'rgba(15, 23, 42, 0)');
-      fogGrad.addColorStop(1, 'rgba(15, 23, 42, 0.42)');
+      fogGrad.addColorStop(0, t.fogTop);
+      fogGrad.addColorStop(1, t.fogBottom);
       ctx.fillStyle = fogGrad;
       ctx.fillRect(0, viewH * 0.72, viewW, viewH * 0.28);
 
@@ -560,14 +596,33 @@ export function DeadlineDriftCanvas({
       for (const mote of DUST_MOTES) {
         const mx = (((mote.x - camX * 0.45) % viewW) + viewW) % viewW;
         const my = mote.y * scale;
-        ctx.fillStyle = `rgba(253, 230, 138, ${mote.alpha})`;
+        ctx.fillStyle = `rgba(${t.dustRgb}, ${mote.alpha})`;
         ctx.beginPath();
         ctx.arc(mx, my, mote.r * scale, 0, Math.PI * 2);
         ctx.fill();
       }
+
+      // Atmospheric slanted rain streaks (Midnight Rain theme)
+      if (t.rainEnabled) {
+        const sec = nowMs / 1000;
+        ctx.save();
+        ctx.strokeStyle = t.rainColor;
+        ctx.lineWidth = Math.max(1, 1.15 * scale);
+        ctx.beginPath();
+        for (const drop of RAIN_DROPS) {
+          const rx = (((drop.x - sec * 240 - camX * 0.55) % viewW) + viewW) % viewW;
+          const ry = (((drop.y + sec * drop.speed) % viewH) + viewH) % viewH;
+          ctx.moveTo(rx, ry);
+          ctx.lineTo(rx - drop.len * 0.34 * scale, ry + drop.len * scale);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
     };
 
     const drawObstacle = (obs: Obstacle, screenX: number, scale: number) => {
+      const t = propsRef.current.theme;
+
       if (obs.kind === 'pillar') {
         const w = obs.width * scale;
         const depth = obs.depthOffset * scale;
@@ -578,20 +633,20 @@ export function DeadlineDriftCanvas({
           if (height <= 0) return;
 
           // Architectural dark glass depth return on the right side
-          ctx.fillStyle = 'rgba(12, 22, 36, 0.62)';
+          ctx.fillStyle = t.pillarSide;
           ctx.fillRect(screenX + w, yTop, depth, height);
 
           // Main frosted glass panel
           const glassGrad = ctx.createLinearGradient(screenX, yTop, screenX + w, yTop);
-          glassGrad.addColorStop(0, 'rgba(148, 179, 206, 0.26)');
-          glassGrad.addColorStop(0.28, 'rgba(206, 226, 240, 0.42)');
-          glassGrad.addColorStop(0.65, 'rgba(84, 114, 145, 0.34)');
-          glassGrad.addColorStop(1, 'rgba(46, 68, 94, 0.56)');
+          glassGrad.addColorStop(0, t.pillarGlass[0]);
+          glassGrad.addColorStop(0.28, t.pillarGlass[1]);
+          glassGrad.addColorStop(0.65, t.pillarGlass[2]);
+          glassGrad.addColorStop(1, t.pillarGlass[3]);
           ctx.fillStyle = glassGrad;
           ctx.fillRect(screenX, yTop, w, height);
 
           // Subtle internal mullion grid
-          ctx.strokeStyle = 'rgba(226, 232, 240, 0.16)';
+          ctx.strokeStyle = t.pillarMullion;
           ctx.lineWidth = Math.max(1, scale * 1.1);
           const mullionStep = 44 * scale;
           for (let my = yTop + mullionStep; my < yTop + height - 6; my += mullionStep) {
@@ -606,14 +661,14 @@ export function DeadlineDriftCanvas({
           ctx.stroke();
 
           // Warm catchlight edge on leading face
-          ctx.fillStyle = obs.grazed ? 'rgba(251, 191, 36, 0.9)' : 'rgba(248, 212, 162, 0.65)';
+          ctx.fillStyle = obs.grazed ? t.pillarEdgeGrazed : t.pillarEdge;
           ctx.fillRect(screenX, yTop, Math.max(2, 2.5 * scale), height);
 
           // Architectural steel cap facing the passable gap
           const capY = isTop ? yTop + height - 7 * scale : yTop;
-          ctx.fillStyle = '#1E293B';
+          ctx.fillStyle = t.pillarCap;
           ctx.fillRect(screenX - 3 * scale, capY, w + depth + 4 * scale, 7 * scale);
-          ctx.fillStyle = obs.grazed ? '#FBBF24' : 'rgba(251, 191, 36, 0.85)';
+          ctx.fillStyle = obs.grazed ? t.pillarEdgeGrazed : t.pillarCapAccent;
           ctx.fillRect(
             screenX - 3 * scale,
             isTop ? capY + 5.5 * scale : capY,
@@ -625,35 +680,35 @@ export function DeadlineDriftCanvas({
         drawGlassSpan(0, gapTop, true);
         drawGlassSpan(gapBottom, viewH - gapBottom, false);
       } else {
-        // Horizontal warm-concrete cantilever beam
+        // Horizontal architectural cantilever beam
         const w = obs.width * scale;
         const h = obs.height * scale;
         const y = obs.y * scale;
         const depth = 11 * scale;
 
         // Soft cast drop shadow
-        ctx.fillStyle = 'rgba(7, 11, 20, 0.34)';
+        ctx.fillStyle = t.beamShadow;
         ctx.fillRect(screenX + 12 * scale, y + 14 * scale, w, h);
 
         // Right-side beveled face
-        ctx.fillStyle = '#3B302A';
+        ctx.fillStyle = t.beamSide;
         ctx.fillRect(screenX + w, y - depth * 0.35, depth * 0.85, h);
 
-        // Main warm concrete girder face
+        // Main concrete girder face
         const beamGrad = ctx.createLinearGradient(screenX, y, screenX, y + h);
-        beamGrad.addColorStop(0, '#A8896E');
-        beamGrad.addColorStop(0.22, '#7D6756');
-        beamGrad.addColorStop(0.82, '#514239');
-        beamGrad.addColorStop(1, '#342A24');
+        beamGrad.addColorStop(0, t.beamStops[0]);
+        beamGrad.addColorStop(0.22, t.beamStops[1]);
+        beamGrad.addColorStop(0.82, t.beamStops[2]);
+        beamGrad.addColorStop(1, t.beamStops[3]);
         ctx.fillStyle = beamGrad;
         ctx.fillRect(screenX, y, w, h);
 
         // Top lit sun edge
-        ctx.fillStyle = obs.grazed ? '#FBBF24' : 'rgba(253, 224, 171, 0.72)';
+        ctx.fillStyle = obs.grazed ? t.pillarEdgeGrazed : t.beamTopEdge;
         ctx.fillRect(screenX, y, w, Math.max(2, 2.5 * scale));
 
         // Subtle vertical concrete expansion seams
-        ctx.strokeStyle = 'rgba(28, 22, 18, 0.25)';
+        ctx.strokeStyle = t.beamSeam;
         ctx.lineWidth = Math.max(1, scale);
         for (let sx = screenX + 68 * scale; sx < screenX + w - 18 * scale; sx += 68 * scale) {
           ctx.beginPath();
@@ -705,8 +760,12 @@ export function DeadlineDriftCanvas({
       const scale = viewH / VIRTUAL_HEIGHT;
       const planeScreenX = viewW * PLANE_SCREEN_X_RATIO;
 
-      // Hitstop freeze for tactile impact
-      if (hitstopTimer > 0) {
+      // Hitstop freeze or portrait-rotation pause for solo fairness
+      if (current.pausedForRotate && current.mode === 'solo') {
+        holdingClimb = false;
+        climbRequestedRef.current = false;
+        focusRequestedRef.current = false;
+      } else if (hitstopTimer > 0) {
         hitstopTimer = Math.max(0, hitstopTimer - rawDt);
       } else {
         // Focus Slow-Mo
@@ -780,17 +839,18 @@ export function DeadlineDriftCanvas({
             } else {
               if (invulnTimer > 0) invulnTimer = Math.max(0, invulnTimer - rawDt);
 
-              // Satisfying responsive climb/dive physics
-              const accel = holdingClimb ? -1080 : 880;
-              if (holdingClimb && !wasHolding) {
+              // Satisfying responsive climb/dive physics (keyboard, canvas tap, or dedicated touch button)
+              const isClimbing = holdingClimb || climbRequestedRef.current;
+              const accel = isClimbing ? -1080 : 880;
+              if (isClimbing && !wasHolding) {
                 driftAudio.playClimbTick();
               }
-              wasHolding = holdingClimb;
+              wasHolding = isClimbing;
 
               planeVy += accel * dt;
               planeVy = Math.max(-440, Math.min(460, planeVy));
               // Slight air damping for silky control
-              planeVy *= holdingClimb ? 0.992 : 0.995;
+              planeVy *= isClimbing ? 0.992 : 0.995;
 
               planeX += flightSpeed * dt;
               planeY += planeVy * dt;
@@ -839,9 +899,9 @@ export function DeadlineDriftCanvas({
                     focus = Math.min(100, focus + 26);
                     score += 120 * multiplier;
                     shakePower = Math.max(shakePower, 4.5);
-                    spawnSparks(planeX + 20, planeY, 16, '#FBBF24');
+                    spawnSparks(planeX + 20, planeY, 16, current.theme.sparkDefault);
                     driftAudio.playGraze(multiplier);
-                    addCallout(planeX, planeY - 34, `CLOSE CALL · ×${multiplier}`, '#FBBF24');
+                    addCallout(planeX, planeY - 34, `CLOSE CALL · ×${multiplier}`, current.theme.calloutDefault);
                   }
 
                   const exitX = obs.kind === 'beam' ? obs.x + obs.width : obs.x + obs.width;
@@ -942,13 +1002,14 @@ export function DeadlineDriftCanvas({
       }
 
       const camX = planeX - planeScreenX / scale;
-      drawSkylineBackground(camX, scale);
+      const activeTheme = current.theme;
+      drawSkylineBackground(camX, scale, now);
 
       // Speed lines at high velocity
       const currentSpeed = getFlightSpeed(planeX);
       if (currentSpeed > 400 && (current.mode === 'solo' || current.mode === 'multi-race')) {
         const intensity = Math.min(0.22, ((currentSpeed - 400) / 300) * 0.22);
-        ctx.strokeStyle = `rgba(253, 230, 138, ${intensity})`;
+        ctx.strokeStyle = `rgba(${activeTheme.speedLineRgb}, ${intensity})`;
         ctx.lineWidth = 1.2;
         for (let i = 0; i < 6; i++) {
           const ly = ((i * 131 + now * 0.08) % viewH);
@@ -968,7 +1029,7 @@ export function DeadlineDriftCanvas({
         drawObstacle(obs, sx, scale);
       }
 
-      // Draw Amber Draft Rings
+      // Draw Draft Rings
       for (const ring of world.rings) {
         if (ring.collected) continue;
         const rx = (ring.x - camX) * scale;
@@ -980,14 +1041,14 @@ export function DeadlineDriftCanvas({
         ctx.save();
         ctx.translate(rx, ry);
         ctx.scale(0.56 * pulse, pulse);
-        ctx.strokeStyle = '#FBBF24';
+        ctx.strokeStyle = activeTheme.ringOuter;
         ctx.lineWidth = Math.max(2.5, 4 * scale);
-        ctx.shadowColor = '#F59E0B';
+        ctx.shadowColor = activeTheme.ringGlow;
         ctx.shadowBlur = 18;
         ctx.beginPath();
         ctx.arc(0, 0, rr, 0, Math.PI * 2);
         ctx.stroke();
-        ctx.strokeStyle = 'rgba(255, 251, 235, 0.8)';
+        ctx.strokeStyle = activeTheme.ringInner;
         ctx.lineWidth = Math.max(1.2, 1.5 * scale);
         ctx.beginPath();
         ctx.arc(0, 0, rr * 0.72, 0, Math.PI * 2);
@@ -1088,8 +1149,8 @@ export function DeadlineDriftCanvas({
             ctx.moveTo(x0, y0);
             ctx.lineTo(x1, y1);
             ctx.strokeStyle = slowMoActive
-              ? `rgba(125, 211, 252, ${t * 0.65})`
-              : `rgba(251, 191, 36, ${t * (0.42 + Math.min(0.45, multiplier * 0.05))})`;
+              ? `rgba(${activeTheme.trailFocusRgb}, ${t * 0.65})`
+              : `rgba(${activeTheme.trailRgb}, ${t * (0.42 + Math.min(0.45, multiplier * 0.05))})`;
             ctx.lineWidth = Math.max(1.5, (2 + t * 8) * scale);
             ctx.lineCap = 'round';
             ctx.stroke();
@@ -1104,7 +1165,7 @@ export function DeadlineDriftCanvas({
             planeY * scale,
             planeAngle,
             scale * 1.05,
-            slowMoActive ? '#38BDF8' : '#F59E0B',
+            slowMoActive ? activeTheme.planeFocusAccent : activeTheme.planeAccent,
             1,
             glow,
             true
@@ -1197,6 +1258,8 @@ export function DeadlineDriftCanvas({
     return () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
+      window.removeEventListener('orientationchange', resize);
+      window.visualViewport?.removeEventListener('resize', resize);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
@@ -1205,12 +1268,12 @@ export function DeadlineDriftCanvas({
       window.removeEventListener('pointercancel', onPointerUp);
       canvas.removeEventListener('contextmenu', onContextMenu);
     };
-  }, [runNonce, seed, peersRef, focusRequestedRef]);
+  }, [runNonce, seed, peersRef, focusRequestedRef, climbRequestedRef]);
 
   return (
     <canvas
       ref={canvasRef}
-      className="fixed inset-0 h-screen w-screen touch-none select-none"
+      className="fixed inset-0 h-[100dvh] w-screen touch-none select-none"
       aria-label="Deadline Drift skyline flight game canvas"
     />
   );
